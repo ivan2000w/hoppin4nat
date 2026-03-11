@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Hoppin' for Natalie 💕</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0d0018;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Courier New', monospace;
+      overflow: hidden;
+      touch-action: none;
+    }
+    #title {
+      color: #ff69b4;
+      font-size: clamp(10px, 3.5vw, 17px);
+      text-shadow: 0 0 12px #ff69b4, 0 0 24px rgba(255,105,180,0.4);
+      margin-bottom: 6px;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      text-align: center;
+    }
+    #gameCanvas {
+      display: block;
+      border: 2px solid #ff69b4;
+      box-shadow: 0 0 16px #ff69b4, 0 0 40px rgba(255,105,180,0.25);
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    #hud {
+      display: flex;
+      gap: clamp(8px, 3vw, 28px);
+      margin-top: 6px;
+      color: #ff69b4;
+      font-size: clamp(9px, 2.5vw, 13px);
+      text-shadow: 0 0 6px #ff69b4;
+    }
+    #hint {
+      margin-top: 5px;
+      color: rgba(255,105,180,0.45);
+      font-size: clamp(8px, 1.8vw, 11px);
+      text-align: center;
+    }
+    #dpad {
+      display: none;
+      margin-top: 12px;
+    }
+    .dpad-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(3, 1fr);
+      gap: 4px;
+      width: 138px;
+      height: 138px;
+    }
+    .dpad-btn {
+      background: rgba(255,105,180,0.12);
+      border: 2px solid rgba(255,105,180,0.45);
+      border-radius: 10px;
+      color: #ff69b4;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+      transition: background 0.08s;
+    }
+    .dpad-btn:active, .dpad-btn.pressed {
+      background: rgba(255,105,180,0.38);
+      border-color: #ff69b4;
+    }
+    .dpad-mid {
+      background: rgba(255,105,180,0.06);
+      border: 1px solid rgba(255,105,180,0.18);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      pointer-events: none;
+    }
+    .dpad-empty { background: transparent !important; border: none !important; }
+    @media (pointer: coarse) {
+      #dpad { display: block; }
+      #hint { display: none; }
+    }
+    @media (max-height: 680px) {
+      .dpad-grid { width: 114px; height: 114px; }
+      .dpad-btn { font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+
+<div id="title">💕&nbsp; Hoppin' for Natalie &nbsp;💕</div>
+<canvas id="gameCanvas"></canvas>
+<div id="hud">
+  <span id="livesEl">❤️❤️❤️</span>
+  <span>SCORE&nbsp;<span id="scoreEl">0</span></span>
+  <span>BEST&nbsp;<span id="bestEl">0</span></span>
+</div>
+<div id="hint">↑ ↓ ← → or WASD to move &nbsp;•&nbsp; R to restart</div>
+
+<div id="dpad">
+  <div class="dpad-grid">
+    <div class="dpad-empty"></div>
+    <div class="dpad-btn" id="dUp">▲</div>
+    <div class="dpad-empty"></div>
+    <div class="dpad-btn" id="dLeft">◀</div>
+    <div class="dpad-mid">🐸</div>
+    <div class="dpad-btn" id="dRight">▶</div>
+    <div class="dpad-empty"></div>
+    <div class="dpad-btn" id="dDown">▼</div>
+    <div class="dpad-empty"></div>
+  </div>
+</div>
+
+<script>
+// ─────────────────────────────────────────────
+// CONFIG
+// ─────────────────────────────────────────────
+const COLS = 9;
+const ROWS = 13;
+const canvas = document.getElementById('gameCanvas');
+const ctx    = canvas.getContext('2d');
+let CELL = 40;
+
+function resize() {
+  const avW = Math.min(window.innerWidth  - 16, 500);
+  const avH = window.innerHeight
+    - (document.getElementById('title').offsetHeight || 30)
+    - (document.getElementById('hud').offsetHeight   || 24)
+    - 80;
+  CELL = Math.max(24, Math.floor(Math.min(avW / COLS, avH / ROWS)));
+  canvas.width  = COLS * CELL;
+  canvas.height = ROWS * CELL;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ─────────────────────────────────────────────
+// AUDIO  (Web Audio API – tiny 8-bit sounds)
+// ─────────────────────────────────────────────
+let audioCtx = null;
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+function beep(freq, dur, type = 'square', vol = 0.12) {
+  if (!audioCtx) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.connect(g); g.connect(audioCtx.destination);
+  o.type = type;
+  o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  g.gain.setValueAtTime(vol, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  o.start(); o.stop(audioCtx.currentTime + dur);
+}
+function sndMove() { beep(440, 0.05); }
+function sndDie()  { beep(300,0.08); setTimeout(()=>beep(220,0.08),90); setTimeout(()=>beep(160,0.18),180); }
+function sndWin()  { [523,659,784,1047].forEach((f,i)=>setTimeout(()=>beep(f,0.18,'square',0.09),i*100)); }
+
+// ─────────────────────────────────────────────
+// LANES  (top row = 0 = Natalie, bottom = 12 = start)
+// ─────────────────────────────────────────────
+const CAR_COLORS  = ['#cc3333','#3366cc','#cc8800','#7733cc','#22aa77','#cc3388','#88aa22'];
+const CAR_EMOTES  = ['♡','★','♪','~'];
+
+function makeLanes() {
+  return [
+    { type:'goal', bg:'#091509', cars:[] },          // 0  goal / Natalie
+    { type:'road', bg:'#1a1a26', dir: 1, sp:0.9, cars:[] }, // 1
+    { type:'road', bg:'#161620', dir:-1, sp:1.2, cars:[] }, // 2
+    { type:'road', bg:'#1a1a26', dir: 1, sp:0.7, cars:[] }, // 3
+    { type:'road', bg:'#161620', dir:-1, sp:1.6, cars:[] }, // 4
+    { type:'safe', bg:'#091509', cars:[] },          // 5  median
+    { type:'road', bg:'#1a1a26', dir:-1, sp:1.1, cars:[] }, // 6
+    { type:'road', bg:'#161620', dir: 1, sp:1.3, cars:[] }, // 7
+    { type:'road', bg:'#1a1a26', dir:-1, sp:0.8, cars:[] }, // 8
+    { type:'road', bg:'#161620', dir: 1, sp:2.0, cars:[] }, // 9  fast!
+    { type:'safe', bg:'#091509', cars:[] },          // 10 sidewalk
+    { type:'safe', bg:'#0c1a0c', cars:[] },          // 11
+    { type:'safe', bg:'#0c1a0c', cars:[] },          // 12 start
+  ];
+}
+
+let lanes = makeLanes();
+
+function initCars() {
+  const W = canvas.width;
+  lanes.forEach(lane => {
+    if (lane.type !== 'road') return;
+    lane.cars = [];
+    const n = 2;
+    const gap = W / n;
+    for (let i = 0; i < n; i++) {
+      const cw = (2 + Math.floor(Math.random() * 2)) * CELL;
+      lane.cars.push({
+        x: gap * i + Math.random() * Math.max(0, gap - cw),
+        w: cw,
+        color:  CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
+        emote:  CAR_EMOTES [Math.floor(Math.random() * CAR_EMOTES.length)],
+        speed:  lane.sp * (0.88 + Math.random() * 0.24),
+      });
+    }
+  });
+}
+initCars();
+
+// ─────────────────────────────────────────────
+// PIXEL-ART SPRITES
+// ─────────────────────────────────────────────
+function drawSprite(sprite, ox, oy, scale) {
+  sprite.forEach((row, ry) => {
+    row.forEach((c, cx) => {
+      if (!c) return;
+      ctx.fillStyle = c;
+      ctx.fillRect(
+        Math.round(ox + cx * scale),
+        Math.round(oy + ry * scale),
+        Math.ceil(scale), Math.ceil(scale)
+      );
+    });
+  });
+}
+
+// 8×8 frog
+const _G  = '#3daa3d';
+const _LG = '#72dd72';
+const _DG = '#1e7a1e';
+const _BK = '#111';
+const _WH = '#fff';
+const _PK = '#ff6699';
+const FROG = [
+  [null,_LG, null,null,null,null,_LG, null],
+  [_LG, _G,  _G,  _G,  _G,  _G,  _G,  _LG ],
+  [_G,  _WH, _BK, _G,  _G,  _BK, _WH, _G  ],
+  [_G,  _G,  _G,  _G,  _G,  _G,  _G,  _G  ],
+  [_G,  _PK, _G,  _DG, _DG, _G,  _PK, _G  ],
+  [null,_DG, _G,  _G,  _G,  _G,  _DG, null],
+  [_DG, null,_DG, null,null,_DG, null,_DG ],
+  [null,null,null,null,null,null,null,null],
+];
+
+// 8×10 Natalie – dark hair, pearl earrings, chain necklace, dark sweatshirt
+const _SK  = '#f0c090';   // skin
+const _DH  = '#180808';   // dark hair
+const _MH  = '#2e1010';   // mid hair
+const _DS  = '#25252f';   // dark sweatshirt
+const _PR  = '#f8f8ee';   // pearl
+const _EY  = '#2a1818';   // eyes
+const _LP  = '#c87060';   // lips
+const NATALIE = [
+  [null, _DH, _DH, _DH, _DH, _DH, _DH, null],  // hair top
+  [_DH,  _DH, _DH, _DH, _DH, _DH, _DH, _DH ],  // hair
+  [_DH,  _SK, _SK, _SK, _SK, _SK, _SK, _DH ],  // face
+  [_MH,  _SK, _EY, _SK, _SK, _EY, _SK, _MH ],  // eyes
+  [_MH,  _SK, _SK, _SK, _SK, _SK, _SK, _MH ],  // nose
+  [_PR,  _SK, _SK, _LP, _LP, _SK, _SK, _PR ],  // mouth + pearl earrings
+  [null, _MH, _SK, _SK, _SK, _SK, _MH, null],  // chin
+  [null, _DS, _DS, _DS, _DS, _DS, _DS, null],  // shirt / necklace row
+  [_DS,  _DS, _DS, _DS, _DS, _DS, _DS, _DS ],  // shirt
+  [_DS,  _DS, _DS, _DS, _DS, _DS, _DS, _DS ],  // shirt bottom
+];
+
+// ─────────────────────────────────────────────
+// DRAW HELPERS
+// ─────────────────────────────────────────────
+function mixHex(a, b, t) {
+  const h = s => [parseInt(s.slice(1,3),16), parseInt(s.slice(3,5),16), parseInt(s.slice(5,7),16)];
+  const [r1,g1,b1]=h(a), [r2,g2,b2]=h(b);
+  return `rgb(${~~(r1+(r2-r1)*t)},${~~(g1+(g2-g1)*t)},${~~(b1+(b2-b1)*t)})`;
+}
+
+function drawLaneBg() {
+  lanes.forEach((lane, row) => {
+    const y = row * CELL;
+    ctx.fillStyle = lane.bg;
+    ctx.fillRect(0, y, canvas.width, CELL);
+
+    if (lane.type === 'road') {
+      // Subtle lane stripe
+      ctx.fillStyle = 'rgba(255,255,180,0.06)';
+      ctx.fillRect(0, y + CELL * 0.46, canvas.width, CELL * 0.08);
+      // Dashed centre-line
+      ctx.fillStyle = 'rgba(255,255,180,0.10)';
+      for (let c = 0; c < COLS; c += 2)
+        ctx.fillRect(c * CELL + CELL*0.2, y + CELL*0.45, CELL*0.6, CELL*0.10);
+      // Edge gutters
+      ctx.fillStyle = 'rgba(80,80,130,0.25)';
+      ctx.fillRect(0, y, 2, CELL);
+      ctx.fillRect(canvas.width-2, y, 2, CELL);
+    } else {
+      // Grass checker
+      ctx.fillStyle = 'rgba(0,90,0,0.18)';
+      for (let c = 0; c < COLS; c++)
+        if ((c + row) % 2 === 0) ctx.fillRect(c*CELL, y, CELL, CELL);
+      // Grass blades
+      ctx.fillStyle = '#1e4e1e';
+      for (let i = 0; i < COLS * 3; i++) {
+        const gx = Math.round((i / (COLS*3)) * canvas.width);
+        ctx.fillRect(gx,   y + CELL - 3, 1, 3);
+        ctx.fillRect(gx+2, y + CELL - 5, 1, 5);
+      }
+      // Flowers on safe rows
+      if (lane.type === 'safe' || lane.type === 'goal') {
+        ctx.font = `${CELL*0.28}px serif`;
+        ctx.textAlign = 'center';
+        for (let c = 1; c < COLS; c += 3)
+          ctx.fillText('✿', c*CELL + CELL/2, y + CELL*0.62);
+      }
+    }
+  });
+}
+
+function drawCar(car, row) {
+  const lane = lanes[row];
+  const y = row * CELL;
+  const {x, w, color, emote} = car;
+  const s = CELL / 8;
+
+  // body
+  ctx.fillStyle = color;
+  ctx.fillRect(x + s, y + s*2, w - s*2, CELL - s*3);
+  // roof
+  ctx.fillStyle = mixHex(color, '#ffffff', 0.28);
+  ctx.fillRect(x + w*0.22, y + s*0.5, w*0.56, CELL*0.38);
+  // windshield
+  ctx.fillStyle = 'rgba(140,210,255,0.45)';
+  ctx.fillRect(x + w*0.24, y + s*0.8, w*0.22, CELL*0.26);
+  ctx.fillRect(x + w*0.54, y + s*0.8, w*0.22, CELL*0.26);
+  // wheels
+  ctx.fillStyle = '#111';
+  ctx.fillRect(x + s*0.4, y + CELL - s*2,   s*1.5, s*1.5);
+  ctx.fillRect(x + w - s*1.9, y + CELL - s*2, s*1.5, s*1.5);
+  // headlights / tail-lights
+  ctx.fillStyle = lane.dir > 0 ? '#ffff99' : '#ff3333';
+  ctx.fillRect(lane.dir > 0 ? x+w-s*0.8 : x, y + s*2.4, s*0.8, s*0.9);
+  // emote
+  ctx.fillStyle = 'rgba(255,160,160,0.55)';
+  ctx.font = `${s*1.4}px serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText(emote, x + w/2, y + CELL*0.62);
+}
+
+function drawFrog(col, row, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha ?? 1;
+  drawSprite(FROG, col*CELL, row*CELL, CELL/8);
+  ctx.restore();
+}
+
+function drawNatalie() {
+  const x = 4 * CELL, y = 0;
+  const s = CELL / 8;
+  // Necklace arc
+  ctx.save();
+  ctx.strokeStyle = '#c9a840';
+  ctx.lineWidth = Math.max(1, s*0.55);
+  ctx.beginPath();
+  ctx.arc(x + CELL/2, y + s*7.4, s*2.6, 0.18*Math.PI, 0.82*Math.PI);
+  ctx.stroke();
+  ctx.restore();
+  // sprite
+  drawSprite(NATALIE, x, y, s);
+  // name tag
+  ctx.save();
+  ctx.font = `${Math.max(8, CELL*0.22)}px 'Courier New'`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffaacc';
+  ctx.fillText('Natalie', x + CELL/2, y + CELL + CELL*0.22);
+  ctx.restore();
+  // pulsing heart
+  const pulse = 0.88 + Math.sin(Date.now() / 380) * 0.12;
+  ctx.save();
+  ctx.font = `${CELL*0.5*pulse}px serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('💕', x + CELL/2, y - CELL*0.08);
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+// PARTICLES
+// ─────────────────────────────────────────────
+let particles = [];
+function spawnHearts(cx, cy, n) {
+  for (let i = 0; i < n; i++) particles.push({
+    x: cx, y: cy,
+    vx: (Math.random()-0.5)*3.5,
+    vy: -(Math.random()*4 + 1),
+    life: 80, maxLife: 80,
+    ch: ['💕','❤️','✨','💗'][Math.floor(Math.random()*4)],
+    sz: CELL*(0.28 + Math.random()*0.38),
+  });
+}
+function drawParticles() {
+  particles = particles.filter(p => p.life > 0);
+  particles.forEach(p => {
+    ctx.save();
+    ctx.globalAlpha = p.life / p.maxLife;
+    ctx.font = `${p.sz}px serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(p.ch, p.x, p.y);
+    p.x  += p.vx;
+    p.y  += p.vy;
+    p.vy += 0.07;
+    p.life--;
+    ctx.restore();
+  });
+}
+
+// ─────────────────────────────────────────────
+// OVERLAY SCREENS
+// ─────────────────────────────────────────────
+function drawStartScreen() {
+  ctx.fillStyle = 'rgba(0,0,18,0.78)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center';
+
+  ctx.font = `${CELL*1.1}px serif`;
+  ctx.fillText('🐸', canvas.width/2, canvas.height*0.27);
+
+  ctx.fillStyle = '#ff69b4';
+  ctx.font = `bold ${CELL*0.52}px 'Courier New'`;
+  ctx.fillText("HOPPIN' FOR", canvas.width/2, canvas.height*0.45);
+  ctx.fillText('NATALIE',     canvas.width/2, canvas.height*0.56);
+
+  ctx.fillStyle = '#ff9ec4';
+  ctx.font = `${CELL*0.3}px 'Courier New'`;
+  ctx.fillText('cross the road to reach her!', canvas.width/2, canvas.height*0.68);
+
+  if (Math.floor(Date.now()/550) % 2 === 0) {
+    ctx.fillStyle = '#ffaacc';
+    ctx.font = `${CELL*0.3}px 'Courier New'`;
+    ctx.fillText('[ tap / press any key ]', canvas.width/2, canvas.height*0.83);
+  }
+}
+
+function drawDeathAnim() {
+  const prog = 1 - (deadTimer / 45);
+  const cx = player.col*CELL + CELL/2, cy = player.row*CELL + CELL/2;
+  ctx.save();
+  ctx.globalAlpha = 1 - prog;
+  ctx.fillStyle = `rgba(255,40,40,${0.38*(1-prog)})`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, CELL*1.6*prog, 0, Math.PI*2);
+  ctx.fill();
+  drawFrog(player.col, player.row, 1 - prog);
+  ctx.font = `${CELL*0.9}px serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('💔', cx, cy - CELL*prog*1.1);
+  ctx.restore();
+}
+
+function drawWinScreen() {
+  ctx.fillStyle = 'rgba(4,0,14,0.86)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center';
+
+  // raining hearts
+  const t = Date.now()/1000;
+  for (let i = 0; i < 7; i++) {
+    const hx = (canvas.width / 7) * i + Math.sin(t + i)*18;
+    const hy = ((t*38 + i*55) % (canvas.height + 20)) - 20;
+    ctx.font = `${CELL*0.35}px serif`;
+    ctx.fillText(['💕','❤️','✨','💗'][i%4], hx + CELL/2, hy);
+  }
+
+  const sc = 1 + Math.sin(winTimer*0.09)*0.09;
+  ctx.save();
+  ctx.translate(canvas.width/2, canvas.height*0.26);
+  ctx.scale(sc, sc);
+  ctx.font = `${CELL*1.4}px serif`;
+  ctx.fillText('💕', 0, 0);
+  ctx.restore();
+
+  ctx.fillStyle = '#ff69b4';
+  ctx.font = `bold ${CELL*0.52}px 'Courier New'`;
+  ctx.fillText('YOU MADE IT!', canvas.width/2, canvas.height*0.45);
+
+  ctx.fillStyle = '#ffaacc';
+  ctx.font = `${CELL*0.32}px 'Courier New'`;
+  ctx.fillText(`score: ${score} pts`, canvas.width/2, canvas.height*0.55);
+
+  ctx.fillStyle = '#ff9ec4';
+  ctx.font = `${CELL*0.30}px 'Courier New'`;
+  ctx.fillText("i'd cross any road for you", canvas.width/2, canvas.height*0.66);
+  ctx.fillStyle = '#ffaad4';
+  ctx.fillText('💕 Natalie 💕', canvas.width/2, canvas.height*0.75);
+
+  if (winTimer > 90 && Math.floor(Date.now()/550)%2===0) {
+    ctx.fillStyle = '#ff69b4';
+    ctx.font = `${CELL*0.27}px 'Courier New'`;
+    ctx.fillText('[ tap to play again ]', canvas.width/2, canvas.height*0.88);
+  }
+}
+
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(4,0,14,0.86)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center';
+
+  ctx.font = `${CELL*1.1}px serif`;
+  ctx.fillText('💔', canvas.width/2, canvas.height*0.28);
+
+  ctx.fillStyle = '#ff4455';
+  ctx.font = `bold ${CELL*0.52}px 'Courier New'`;
+  ctx.fillText('GAME OVER', canvas.width/2, canvas.height*0.46);
+
+  ctx.fillStyle = '#ffaacc';
+  ctx.font = `${CELL*0.30}px 'Courier New'`;
+  ctx.fillText("but i'll never stop", canvas.width/2, canvas.height*0.57);
+  ctx.fillText('trying for you 🐸', canvas.width/2, canvas.height*0.66);
+  ctx.fillText(`score: ${score}`, canvas.width/2, canvas.height*0.77);
+
+  if (Math.floor(Date.now()/550)%2===0) {
+    ctx.fillStyle = '#ff9ec4';
+    ctx.font = `${CELL*0.28}px 'Courier New'`;
+    ctx.fillText('[ tap / R to try again ]', canvas.width/2, canvas.height*0.88);
+  }
+}
+
+// ─────────────────────────────────────────────
+// GAME STATE
+// ─────────────────────────────────────────────
+let player = { col:4, row:12 };
+let lives = 5, score = 0, best = 0;
+let state = 'start';   // start | playing | dead | win | gameover
+let deadTimer = 0, winTimer = 0;
+
+function collision() {
+  if (lanes[player.row].type !== 'road') return false;
+  const lane = lanes[player.row];
+  const px1 = player.col*CELL + CELL*0.26;
+  const px2 = player.col*CELL + CELL*0.74;
+  return lane.cars.some(c => px1 < c.x + c.w && px2 > c.x);
+}
+
+function die() {
+  if (state !== 'playing') return;
+  lives = Math.max(0, lives-1);
+  state = 'dead';
+  deadTimer = 45;
+  sndDie();
+  spawnHearts(player.col*CELL+CELL/2, player.row*CELL+CELL/2, 4);
+}
+
+function move(dx, dy) {
+  initAudio();
+  if (state === 'start')                        { state = 'playing'; return; }
+  if (state === 'win'      && winTimer > 90)    { resetGame(); return; }
+  if (state === 'gameover')                     { resetGame(); return; }
+  if (state !== 'playing') return;
+
+  const nc = player.col + dx;
+  const nr = player.row + dy;
+  if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS) return;
+  player.col = nc;
+  player.row = nr;
+  sndMove();
+
+  if (dy < 0) { score += 10; if (score > best) best = score; }
+
+  if (player.row === 0) {
+    score += 200;
+    if (score > best) best = score;
+    state = 'win';
+    winTimer = 0;
+    sndWin();
+    spawnHearts(player.col*CELL+CELL/2, CELL/2, 14);
+  }
+}
+
+function resetGame() {
+  player = { col:4, row:12 };
+  lives = 5; score = 0;
+  state = 'playing';
+  deadTimer = 0; winTimer = 0;
+  particles = [];
+  lanes = makeLanes();
+  initCars();
+}
+
+// ─────────────────────────────────────────────
+// UPDATE
+// ─────────────────────────────────────────────
+function update() {
+  if (state === 'dead') {
+    if (--deadTimer <= 0) {
+      if (lives <= 0) state = 'gameover';
+      else { state = 'playing'; player = { col:4, row:12 }; }
+    }
+    return;
+  }
+  if (state === 'win')     { winTimer++; return; }
+  if (state !== 'playing') return;
+
+  const W = canvas.width;
+  lanes.forEach(lane => {
+    if (lane.type !== 'road') return;
+    lane.cars.forEach(c => {
+      c.x += c.speed * lane.dir;
+      if (lane.dir >  0 && c.x          > W ) c.x = -c.w;
+      if (lane.dir < 0  && c.x + c.w    < 0 ) c.x =  W;
+    });
+  });
+  if (collision()) die();
+}
+
+// ─────────────────────────────────────────────
+// RENDER
+// ─────────────────────────────────────────────
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawLaneBg();
+
+  // Cars
+  lanes.forEach((lane, row) => {
+    if (lane.type === 'road') lane.cars.forEach(c => drawCar(c, row));
+  });
+
+  // Natalie
+  if (state !== 'start') drawNatalie();
+
+  // Player
+  if      (state === 'playing')              drawFrog(player.col, player.row, 1);
+  else if (state === 'win')                  drawFrog(player.col, player.row, 1);
+  else if (state === 'dead' && deadTimer>0)  drawDeathAnim();
+
+  drawParticles();
+
+  // Overlays
+  if (state === 'start')    drawStartScreen();
+  if (state === 'win')      drawWinScreen();
+  if (state === 'gameover') drawGameOver();
+
+  // HUD
+  document.getElementById('livesEl').textContent  = '❤️'.repeat(lives) + '🖤'.repeat(Math.max(0, 3-lives));
+  document.getElementById('scoreEl').textContent  = score;
+  document.getElementById('bestEl').textContent   = best;
+}
+
+// ─────────────────────────────────────────────
+// GAME LOOP
+// ─────────────────────────────────────────────
+function loop() { update(); render(); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+
+// ─────────────────────────────────────────────
+// INPUT – KEYBOARD
+// ─────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  switch (e.key) {
+    case 'ArrowUp':    case 'w': case 'W': e.preventDefault(); move( 0,-1); break;
+    case 'ArrowDown':  case 's': case 'S': e.preventDefault(); move( 0, 1); break;
+    case 'ArrowLeft':  case 'a': case 'A': e.preventDefault(); move(-1, 0); break;
+    case 'ArrowRight': case 'd': case 'D': e.preventDefault(); move( 1, 0); break;
+    case 'r': case 'R': resetGame(); break;
+    default:
+      if (state === 'start') { state = 'playing'; initAudio(); }
+  }
+});
+
+// INPUT – D-PAD
+[['dUp',0,-1],['dDown',0,1],['dLeft',-1,0],['dRight',1,0]].forEach(([id,dx,dy]) => {
+  const el = document.getElementById(id);
+  el.addEventListener('touchstart', e => { e.preventDefault(); el.classList.add('pressed');    move(dx,dy); }, { passive:false });
+  el.addEventListener('touchend',   e => { e.preventDefault(); el.classList.remove('pressed');              }, { passive:false });
+  el.addEventListener('mousedown',  () => move(dx, dy));
+});
+
+// INPUT – SWIPE / TAP on canvas
+let tx0 = 0, ty0 = 0;
+canvas.addEventListener('touchstart', e => { tx0 = e.touches[0].clientX; ty0 = e.touches[0].clientY; }, { passive:true });
+canvas.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - tx0;
+  const dy = e.changedTouches[0].clientY - ty0;
+  const ab = Math.max(Math.abs(dx), Math.abs(dy));
+  if (ab < 9) {  // tap
+    if (state === 'win'      && winTimer > 90) { resetGame(); return; }
+    if (state === 'gameover')                  { resetGame(); return; }
+    if (state === 'start')                     { state = 'playing'; initAudio(); return; }
+    return;
+  }
+  Math.abs(dx) > Math.abs(dy) ? move(dx>0?1:-1, 0) : move(0, dy>0?1:-1);
+}, { passive:true });
+
+canvas.addEventListener('click', () => {
+  if (state === 'win' && winTimer > 90) resetGame();
+  if (state === 'gameover')             resetGame();
+  if (state === 'start')                { state = 'playing'; }
+});
+</script>
+</body>
+</html>
